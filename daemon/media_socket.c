@@ -1445,11 +1445,10 @@ static void stream_fd_closed(int fd, void *p) {
 	int i;
 	socklen_t j;
 
-	c = sfd->call;
-	if (!c)
+	if (!sfd->call)
 		return;
 
-	rwlock_lock_r(&c->master_lock);
+	c = call_lock_r(&sfd->call);
 	if (fd == sfd->socket.fd) {
 		j = sizeof(i);
 		i = 0;
@@ -3589,9 +3588,9 @@ static int stream_packet(struct packet_handler_ctx *phc) {
 	int ret = 0, handler_ret = 0;
 	GQueue free_list = G_QUEUE_INIT;
 
-	phc->mp.call = phc->mp.sfd->call;
-
-	rwlock_lock_r(&phc->mp.call->master_lock);
+	phc->mp.call = call_lock_r(&phc->mp.sfd->call);
+	if (call_memory_arena && call_memory_arena != phc->mp.call)
+		call_memory_arena_set(phc->mp.call); // the arena of a merged call is empty
 
 	phc->mp.stream = phc->mp.sfd->stream;
 	if (G_UNLIKELY(!phc->mp.stream))
@@ -4007,7 +4006,7 @@ restart:
 		phc.mp.sfd = sfd;
 
 		if (ca) {
-			rwlock_lock_r(&ca->master_lock);
+			ca = call_lock_r(&sfd->call);
 			if (sfd->socket.fd != fd) {
 				rwlock_unlock_r(&ca->master_lock);
 				goto done;
@@ -4061,11 +4060,10 @@ static void __stream_fd_recv(stream_fd *sfd, char *buf, size_t len,
 		const struct sockaddr *sa, const struct re_address *ra,
 		int64_t tv)
 {
-	call_t *ca = sfd->call;
-	if (!ca)
+	if (!sfd->call)
 		goto out;
 
-	rwlock_lock_r(&ca->master_lock);
+	call_t *ca = call_lock_r(&sfd->call);
 
 	if (sfd->socket.fd == -1) {
 		rwlock_unlock_r(&ca->master_lock);
@@ -4136,11 +4134,10 @@ static void stream_fd_free(stream_fd *f) {
 
 static void stream_fd_writeable(int fd, void *p) {
 	stream_fd *sfd = p;
-	call_t *ca = sfd->call;
-	if (!ca)
+	if (!sfd->call)
 		return;
 
-	rwlock_lock_r(&ca->master_lock);
+	call_t *ca = call_lock_r(&sfd->call);
 
 	__auto_type ps = sfd->stream;
 
