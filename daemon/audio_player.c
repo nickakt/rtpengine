@@ -223,6 +223,11 @@ bool audio_player_is_active(struct call_media *m) {
 }
 
 
+struct media_player *audio_player_get_player(struct call_media *m) {
+	return m->audio_player ? m->audio_player->mp : NULL;
+}
+
+
 bool audio_player_pt_match(struct call_media *m, const rtp_payload_type *pt) {
 	return rtp_payload_type_eq_exact(&m->audio_player->mp->coder.handler->dest_pt, pt);
 }

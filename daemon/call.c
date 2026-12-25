@@ -5378,7 +5378,6 @@ static void __call_cleanup(call_t *c) {
 	}
 
 	recording_finish(c, false);
-	rwlock_destroy(&c->master_lock);
 }
 
 // rtpe_callhash_lock must be held
@@ -5689,6 +5688,9 @@ static void __call_free(call_t *c) {
 
 	//ilog(LOG_DEBUG, "freeing main call struct");
 
+	while (c->merged.length)
+		obj_put(t_queue_pop_head(&c->merged));
+
 	memory_arena = &c->buffer;
 
 	call_checkpoint_free_all(c);
@@ -5928,6 +5930,14 @@ static gboolean fragment_move(str *key, fragment_q *q, void *c) {
 	return TRUE;
 }
 
+// the pointer is read without a lock and must never be null
+static void call_redirect(call_t **cp, call_t *call) {
+	if (!*cp)
+		return;
+	obj_put(*cp);
+	*cp = obj_get(call);
+}
+
 // both calls must be locked and a reference held. call2 reference will be released if successful
 __attribute__((nonnull(1, 2)))
 static bool call_merge(call_t *call, call_t *call2) {
@@ -5980,17 +5990,18 @@ static bool call_merge(call_t *call, call_t *call2) {
 
 #ifdef WITH_TRANSCODING
 		for (unsigned int i = 0; i < MP_COUNT; i++) {
-			if (media->players[i] && media->players[i]->call) {
-				obj_put(media->players[i]->call);
-				media->players[i]->call = obj_get(call);
-			}
+			if (media->players[i])
+				call_redirect(&media->players[i]->call, call);
 		}
+		struct media_player *mp = audio_player_get_player(media);
+		if (mp)
+			call_redirect(&mp->call, call);
+		if (media->t38_gateway && media->t38_gateway->pcm_player)
+			call_redirect(&media->t38_gateway->pcm_player->call, call);
 #endif
 
-		if (media->ice_agent && media->ice_agent->call) {
-			obj_put(media->ice_agent->call);
-			media->ice_agent->call = obj_get(call);
-		}
+		if (media->ice_agent)
+			call_redirect(&media->ice_agent->call, call);
 	}
 
 	t_hash_table_foreach_remove(call2->sdp_fragments, fragment_move, call);
@@ -6002,15 +6013,11 @@ static bool call_merge(call_t *call, call_t *call2) {
 		stream->call = call;
 		i_queue_push_tail(&call->streams, stream);
 
-		if (stream->send_timer && stream->send_timer->call) {
-			obj_put(stream->send_timer->call);
-			stream->send_timer->call = obj_get(call);
-		}
+		if (stream->send_timer)
+			call_redirect(&stream->send_timer->call, call);
 
-		if (stream->jb && stream->jb->call) {
-			obj_put(stream->jb->call);
-			stream->jb->call = obj_get(call);
-		}
+		if (stream->jb)
+			call_redirect(&stream->jb->call, call);
 	}
 
 	last_id = call->stream_fds.head->data->unique_id;
@@ -6018,10 +6025,7 @@ static bool call_merge(call_t *call, call_t *call2) {
 		__auto_type sfd = t_queue_pop_head(&call2->stream_fds);
 		sfd->unique_id = ++last_id;
 		// call objects are held by reference here
-		if (sfd->call) {
-			obj_release(sfd->call);
-			sfd->call = obj_get(call);
-		}
+		call_redirect(&sfd->call, call);
 		t_queue_push_tail(&call->stream_fds, sfd);
 	}
 
@@ -6074,7 +6078,7 @@ static bool call_merge(call_t *call, call_t *call2) {
 	__call_cleanup(call2);
 
 	rwlock_unlock_w(&call2->master_lock);
-	obj_release(call2);
+	t_queue_push_tail(&call->merged, call2); // hand over reference
 
 	call_memory_arena_set(call);
 

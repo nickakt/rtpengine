@@ -842,6 +842,7 @@ struct call {
 	str			recording_pattern;
 
 	struct call_iterator_entry iterator[NUM_CALL_ITERATORS];
+	call_q			merged; // kept for those who still wait for the lock of one
 	int			cpu_affinity;
 	enum block_dtmf_mode	block_dtmf;
 
@@ -1105,5 +1106,20 @@ INLINE void call_memory_arena_set(call_t *c) {
 	call_memory_arena = obj_get(c);
 	memory_arena = &c->buffer;
 }
+
+// locks the call that an object belongs to. a merge may change it while the lock is waited for
+#define __call_lock(cp, rw) ({ \
+		call_t *__c; \
+		while (true) { \
+			__c = *(cp); \
+			rwlock_lock_ ## rw(&__c->master_lock); \
+			if (__c == *(cp)) \
+				break; \
+			rwlock_unlock_ ## rw(&__c->master_lock); \
+		} \
+		__c; \
+	})
+#define call_lock_r(cp) __call_lock(cp, r)
+#define call_lock_w(cp) __call_lock(cp, w)
 
 #endif

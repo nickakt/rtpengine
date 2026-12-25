@@ -29,6 +29,7 @@ void audio_player_free(struct call_media *);
 void audio_player_start(struct call_media *);
 void audio_player_stop(struct call_media *);
 bool audio_player_is_active(struct call_media *);
+struct media_player *audio_player_get_player(struct call_media *);
 bool audio_player_pt_match(struct call_media *, const rtp_payload_type *);
 
 void audio_player_add_frame(struct audio_player *, uint32_t ssrc, AVFrame *, resample_t *);
