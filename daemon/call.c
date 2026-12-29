@@ -5967,6 +5967,9 @@ static bool call_merge(call_t *call, call_t *call2) {
 
 	call_memory_arena_set(call);
 
+	// while call2 still has its monologues and streams
+	recording_finish(call2, false);
+
 	// move buffers
 	arena_merge(&call->buffer, &call2->buffer);
 
